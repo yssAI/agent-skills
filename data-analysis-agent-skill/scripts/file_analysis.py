@@ -124,6 +124,7 @@ def dataframe_result(df: pd.DataFrame, limit: int | None = None) -> dict[str, An
 def inspect_tables(tables: dict[str, pd.DataFrame], sample_rows: int) -> None:
     result_tables = []
     for table_name, df in tables.items():
+        sample_df = df.head(sample_rows)
         result_tables.append(
             {
                 "table_name": table_name,
@@ -136,7 +137,7 @@ def inspect_tables(tables: dict[str, pd.DataFrame], sample_rows: int) -> None:
                     }
                     for col in df.columns
                 ],
-                "sample_rows": df.head(sample_rows).where(pd.notnull(df.head(sample_rows)), None).to_dict(orient="records"),
+                "sample_rows": sample_df.where(pd.notnull(sample_df), None).to_dict(orient="records"),
             }
         )
     _print_json({"table_count": len(result_tables), "tables": result_tables})
@@ -239,25 +240,24 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     con, tables = load_tables(args.files or [])
-
-    if args.action == "inspect":
-        inspect_tables(tables, sample_rows=args.sample_rows)
-
-    if args.action == "profile":
-        profile_tables(tables, top_n=args.top_n)
-
-    if args.action == "query":
-        df = run_query(con, args.sql or "")
-        _print_json(dataframe_result(df, args.limit))
-
-    if args.action == "chart":
-        if not args.chart_type:
-            _print_json({"error": "--chart-type is required for chart."}, 1)
-        df = run_query(con, args.sql or "")
-        fig = create_chart(df, args.chart_type, args.x, args.y, args.title)
-        output_path = ensure_output_path(args.output, "file_chart.html")
-        fig.write_html(str(output_path), include_plotlyjs="cdn", full_html=True)
-        _print_json({"output": str(output_path), "chart_type": args.chart_type, **dataframe_result(df, args.limit)})
+    try:
+        if args.action == "inspect":
+            inspect_tables(tables, sample_rows=args.sample_rows)
+        elif args.action == "profile":
+            profile_tables(tables, top_n=args.top_n)
+        elif args.action == "query":
+            df = run_query(con, args.sql or "")
+            _print_json(dataframe_result(df, args.limit))
+        elif args.action == "chart":
+            if not args.chart_type:
+                _print_json({"error": "--chart-type is required for chart."}, 1)
+            df = run_query(con, args.sql or "")
+            fig = create_chart(df, args.chart_type, args.x, args.y, args.title)
+            output_path = ensure_output_path(args.output, "file_chart.html")
+            fig.write_html(str(output_path), include_plotlyjs="cdn", full_html=True)
+            _print_json({"output": str(output_path), "chart_type": args.chart_type, **dataframe_result(df, args.limit)})
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":

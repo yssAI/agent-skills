@@ -66,10 +66,49 @@ NUMERIC_TYPE_MARKERS = (
 DATETIME_TYPE_MARKERS = ("date", "time", "year", "timestamp")
 DEFAULT_OUTPUT_DIR = Path("/mnt/user-data/outputs/")
 DEFAULT_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "chatbi_report_template.html"
+SENSITIVE_KEYS = {"password", "mysql_password", "token", "secret", "api_key", "access_key"}
+SENSITIVE_TEXT_PATTERNS = [
+    re.compile(r"(?i)(password\s*[=:]\s*)([^\s,;]+)"),
+    re.compile(r"(?i)(mysql_password\s*[=:]\s*)([^\s,;]+)"),
+]
+
+
+def _redact_text(text: str) -> str:
+    redacted = text
+    for pattern in SENSITIVE_TEXT_PATTERNS:
+        redacted = pattern.sub(r"\1***REDACTED***", redacted)
+    return redacted
+
+
+def _sanitize_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            if str(key).lower() in SENSITIVE_KEYS:
+                sanitized[key] = "***REDACTED***"
+            else:
+                sanitized[key] = _sanitize_payload(item)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_payload(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_payload(item) for item in value]
+    if isinstance(value, str):
+        return _redact_text(value)
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()  # datetime/date/time safe conversion
+        except Exception:
+            pass
+    if isinstance(value, Path):
+        return str(value)
+    return "<non-serializable>"
 
 
 def _print_json(payload: dict[str, Any], exit_code: int = 0) -> None:
-    print(json.dumps(payload, ensure_ascii=False, default=str))
+    print(json.dumps(_sanitize_payload(payload), ensure_ascii=False))
     raise SystemExit(exit_code)
 
 
@@ -152,7 +191,7 @@ def fetch_dataframe(connection_kwargs: dict[str, Any], sql: str) -> pd.DataFrame
         with pymysql.connect(**connection_kwargs) as conn:
             return pd.read_sql(sql, conn)
     except Exception as exc:
-        _print_json({"error": f"MySQL query failed: {exc}"}, 1)
+        _print_json({"error": "MySQL query failed.", "error_type": exc.__class__.__name__}, 1)
 
 
 def inspect_schema(connection_kwargs: dict[str, Any]) -> None:
@@ -175,7 +214,7 @@ def inspect_schema(connection_kwargs: dict[str, Any]) -> None:
                 cur.execute(sql, (connection_kwargs["database"],))
                 rows = cur.fetchall()
     except Exception as exc:
-        _print_json({"error": f"Schema inspection failed: {exc}"}, 1)
+        _print_json({"error": "Schema inspection failed.", "error_type": exc.__class__.__name__}, 1)
 
     tables: dict[str, dict[str, Any]] = {}
     candidate_metrics: list[str] = []
@@ -283,7 +322,7 @@ def action_report(args: argparse.Namespace) -> None:
         _print_json({"error": f"Report template not found: {template_path}"}, 1)
 
     chart_html = fig.to_html(include_plotlyjs="cdn", full_html=False)
-    table_html = df.head(args.limit if args.limit else 200).to_html(index=False, classes="data-table")
+    table_html = df.head(args.limit).to_html(index=False, classes="data-table")
     result_payload = dataframe_result(df, args.limit)
 
     html_doc = template_path.read_text(encoding="utf-8")
@@ -333,20 +372,17 @@ def main() -> None:
 
     if args.action == "inspect-schema":
         inspect_schema(mysql_config_from_args(args))
-
-    if args.action == "query":
+    elif args.action == "query":
         if not args.sql:
             _print_json({"error": "--sql is required for query."}, 1)
         action_query(args)
-
-    if args.action == "chart":
+    elif args.action == "chart":
         if not args.sql:
             _print_json({"error": "--sql is required for chart."}, 1)
         if not args.chart_type:
             _print_json({"error": "--chart-type is required for chart."}, 1)
         action_chart(args)
-
-    if args.action == "report":
+    elif args.action == "report":
         if not args.sql:
             _print_json({"error": "--sql is required for report."}, 1)
         if not args.chart_type:
@@ -360,4 +396,4 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as unhandled_exc:  # pragma: no cover
-        _print_json({"error": f"Unhandled failure: {unhandled_exc}"}, 1)
+        _print_json({"error": "Unhandled failure.", "error_type": unhandled_exc.__class__.__name__}, 1)
