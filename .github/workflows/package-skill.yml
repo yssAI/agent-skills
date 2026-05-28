@@ -1,0 +1,33 @@
+name: package-skill
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "data-analysis-agent-skill/**"
+      - "scripts/package_skill.sh"
+      - ".github/workflows/package-skill.yml"
+      - "README.md"
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Make packaging script executable
+        run: chmod +x scripts/package_skill.sh
+
+      - name: Package data-analysis-agent-skill
+        run: ./scripts/package_skill.sh data-analysis-agent-skill
+
+      - name: Upload skill artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-analysis-agent-skill
+          path: dist/data-analysis-agent-skill.skill
+          if-no-files-found: error
